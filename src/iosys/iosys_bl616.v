@@ -17,7 +17,8 @@ module iosys_bl616 #(
     parameter SUPPORT_BLUR=0,
     parameter SUPPORT_SCAN=0,
     parameter SUPPORT_CRT=0, // Console138K stage1 bypass and frame-applied status
-    parameter [7:0] LOADING_STATE=0
+    parameter [7:0] LOADING_STATE=0,
+    parameter SUPPORT_CONVERGENCE=0
 )
 (
     input clk,                      // main logic clock
@@ -80,8 +81,10 @@ localparam integer CORE_STR_LEN=BASE_STR_LEN+(SUPPORT_ROMXFR?24:0);
 localparam [8*CORE_STR_LEN-1:0] CORE_CONF_STR=SUPPORT_ROMXFR?{BASE_CONF_STR,";ROMXFR1;UART8M1;SPIDAT1"}:BASE_CONF_STR;
 localparam integer GLOW_STR_LEN = CORE_STR_LEN + (SUPPORT_GLOW ? 8 : 0);
 localparam [8*GLOW_STR_LEN-1:0] GLOW_STR = SUPPORT_GLOW ? {CORE_CONF_STR,";CRTGLO1"} : CORE_CONF_STR;
-localparam integer STR_LEN = GLOW_STR_LEN + (SUPPORT_CURVE ? 8 : 0);
-localparam [8*STR_LEN-1:0] CONF_STR = SUPPORT_CURVE ? {GLOW_STR,";CRTCUR1"} : GLOW_STR;
+localparam integer CURVE_STR_LEN = GLOW_STR_LEN + (SUPPORT_CURVE ? 8 : 0);
+localparam [8*CURVE_STR_LEN-1:0] CURVE_STR = SUPPORT_CURVE ? {GLOW_STR,";CRTCUR1"} : GLOW_STR;
+localparam integer STR_LEN = CURVE_STR_LEN + (SUPPORT_CONVERGENCE ? 8 : 0);
+localparam [8*STR_LEN-1:0] CONF_STR = SUPPORT_CONVERGENCE ? {CURVE_STR,";CRTCON1"} : CURVE_STR;
 
 reg [1:0] transport_hold_sync=0;
 always @(posedge clk)begin
