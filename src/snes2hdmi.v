@@ -3,7 +3,7 @@
 
 `timescale 1ns / 1ps
 
-module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0, OVERSCAN=0) (
+module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0, OVERSCAN=0, GLOW=0) (
 	input clk,      // snes clock
 	input resetn,
 
@@ -289,13 +289,19 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
     localparam XSTOP = (1280 + 960) / 2;
 
     localparam BLEED_LATENCY = 4;
+    localparam GLOW_LATENCY = 6;
+    wire glow_enabled = GLOW && crt_config_active[16] && crt_config_active[15] && cy < FRAMEHEIGHT;
+    // Advance only the game fetch. OSD, crop and HDMI keep physical screen coordinates.
+    wire [10:0] sample_x = glow_enabled ? cx + 11'(GLOW_LATENCY) : cx;
     wire bleed_enabled = CRT_STAGE1 && (CRT_BLUR || CRT_SCAN) && crt_config_active[16] && crt_config_active[31] && cy < FRAMEHEIGHT;
-    reg bleed_fetch_active = 0;
+    wire fetch_start = bleed_enabled ? sample_x == XSTART-1-BLEED_LATENCY : sample_x == XSTART-1;
+    wire fetch_stop  = bleed_enabled ? sample_x == XSTOP-1-BLEED_LATENCY : sample_x == XSTOP-1;
+    reg early_active = 0;
     always @(posedge clk_pixel) begin
-        if (cx == XSTART-1-BLEED_LATENCY) bleed_fetch_active <= 1;
-        else if (cx == XSTOP-1-BLEED_LATENCY) bleed_fetch_active <= 0;
+        if (fetch_start) early_active <= 1;
+        else if (fetch_stop) early_active <= 0;
     end
-    wire bleed_fetch = bleed_fetch_active || cx == XSTART-1-BLEED_LATENCY;
+    wire early_fetch = early_active || fetch_start;
 
     // address calculation
     // Assume the video occupies fully on the Y direction, we are upscaling the video by `720/height`.
@@ -316,7 +322,7 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
             active <= 0;
         end
 
-        if (bleed_enabled ? bleed_fetch : (active_t | active)) begin        // increment xx
+        if ((bleed_enabled || glow_enabled) ? early_fetch : (active_t | active)) begin        // increment xx
             xcnt <= xcnt_next;
             if (xcnt_next >= 960) begin
                 xcnt <= xcnt_next - 960;
@@ -357,8 +363,8 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
             crt_filter crt(.pclk(clk_pixel),.resetn(resetn),
                 .rgb_in(game_rgb_raw),.config_active(crt_config_active &
                     (CRT_SCAN?32'hffffffff:~32'h00180000) & (CRT_BLUR?32'hffffffff:~32'h00060000)),
-                .first_pixel(bleed_enabled ? cx==(blur_enabled?XSTART-1-BLEED_LATENCY:XSTART-BLEED_LATENCY) : cx==(blur_enabled?XSTART-1:XSTART)),
-                .last_pixel(bleed_enabled ? cx==(blur_enabled?XSTOP-2-BLEED_LATENCY:XSTOP-1-BLEED_LATENCY) : cx==(blur_enabled?XSTOP-2:XSTOP-1)),.scan_depth(scan_depth),
+                .first_pixel(bleed_enabled ? sample_x==(blur_enabled?XSTART-1-BLEED_LATENCY:XSTART-BLEED_LATENCY) : sample_x==(blur_enabled?XSTART-1:XSTART)),
+                .last_pixel(bleed_enabled ? sample_x==(blur_enabled?XSTOP-2-BLEED_LATENCY:XSTOP-1-BLEED_LATENCY) : sample_x==(blur_enabled?XSTOP-2:XSTOP-1)),.scan_depth(scan_depth),
                 .rgb_out(game_rgb_crt));
         end else begin : bypass_path
             tc_crt_bypass crt(.rgb_in(game_rgb_raw),.rgb_out(game_rgb_crt));
@@ -387,12 +393,22 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
     end endgenerate
     wire [23:0] bleed_rgb;
     generate if (CRT_STAGE1 && (CRT_BLUR || CRT_SCAN)) begin : chroma_path
-        crt_chroma_bleed bleed(.pclk(clk_pixel), .first_pixel(cx==XSTART-BLEED_LATENCY),
+        crt_chroma_bleed bleed(.pclk(clk_pixel), .first_pixel(sample_x==XSTART-BLEED_LATENCY),
         .rgb_in(game_rgb_crt), .rgb_out(bleed_rgb));
     end else begin : no_chroma
         assign bleed_rgb=0;
     end endgenerate
-    wire [23:0] game_rgb_display = bleed_enabled ? bleed_rgb : game_rgb_crt;
+    wire [23:0] pre_glow_rgb = bleed_enabled ? bleed_rgb : game_rgb_crt;
+    wire [23:0] game_rgb_display;
+    generate if (GLOW) begin : glow_path
+        wire [23:0] halo_rgb;
+        crt_short_glow glow(.pclk(clk_pixel),
+            .valid(cx >= XSTART-GLOW_LATENCY && cx < XSTOP-GLOW_LATENCY),
+            .pixel(pre_glow_rgb), .result(halo_rgb));
+        assign game_rgb_display = glow_enabled ? halo_rgb : pre_glow_rgb;
+    end else begin : no_glow
+        assign game_rgb_display = pre_glow_rgb;
+    end endgenerate
     // calc rgb value to hdmi
     always @(posedge clk_pixel) begin
         if (load_pixel) composed_rgb <= {overlay_color[4:0],3'b0,overlay_color[9:5],3'b0,overlay_color[14:10],3'b0};
