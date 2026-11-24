@@ -226,6 +226,7 @@ add_file -type verilog "src/iosys/tc_osd_layer.sv"
 add_file -type verilog "src/iosys/tc_crt_config.sv"
 add_file -type verilog "src/iosys/tc_crt_bypass.sv"
 add_file -type verilog "src/iosys/crt_filter.sv"
+add_file -type verilog "src/iosys/crt_persistence.sv"
 add_file -type verilog "src/iosys/crt_bloom.sv"
 
 add_file -type sdc "console138k_combined.sdc"
