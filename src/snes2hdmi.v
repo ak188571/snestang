@@ -290,10 +290,22 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
 
     localparam BLEED_LATENCY = 4;
     localparam GLOW_LATENCY = 6;
-    wire glow_enabled = GLOW && crt_config_active[16] && crt_config_active[15] && cy < FRAMEHEIGHT;
+    reg glow_enabled=0, bleed_enabled=0;
+    reg display_raw=1, display_filtered=0, display_bleed=0;
+    wire row_glow = GLOW && crt_config_active[16] && crt_config_active[15] && cy < FRAMEHEIGHT;
+    wire row_bleed = CRT_STAGE1 && (CRT_BLUR || CRT_SCAN) && crt_config_active[16] && crt_config_active[31] && cy < FRAMEHEIGHT;
+    always @(posedge clk_pixel) begin
+        if(cx==1) begin
+            glow_enabled <= row_glow;
+            bleed_enabled <= row_bleed;
+            display_bleed <= !row_glow && row_bleed;
+            display_filtered <= !row_glow && !row_bleed && (blur_enabled || scan_enabled);
+            display_raw <= !row_glow && !row_bleed && !(blur_enabled || scan_enabled);
+        end
+    end
     // Advance only the game fetch. OSD, crop and HDMI keep physical screen coordinates.
     wire [10:0] sample_x = glow_enabled ? cx + 11'(GLOW_LATENCY) : cx;
-    wire bleed_enabled = CRT_STAGE1 && (CRT_BLUR || CRT_SCAN) && crt_config_active[16] && crt_config_active[31] && cy < FRAMEHEIGHT;
+
     wire fetch_start = bleed_enabled ? sample_x == XSTART-1-BLEED_LATENCY : sample_x == XSTART-1;
     wire fetch_stop  = bleed_enabled ? sample_x == XSTOP-1-BLEED_LATENCY : sample_x == XSTOP-1;
     reg early_active = 0;
@@ -360,7 +372,7 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
             .requested(core_config),.frame_start(cx==0 && cy==0),
             .active_config(crt_config_active),.applied_config(crt_config_applied));
         if(CRT_BLUR || CRT_SCAN)begin : blur_path
-            crt_filter crt(.pclk(clk_pixel),.resetn(resetn),
+            crt_filter #(.ROW_GAINS(GLOW)) crt(.pclk(clk_pixel),.resetn(resetn),
                 .rgb_in(game_rgb_raw),.config_active(crt_config_active &
                     (CRT_SCAN?32'hffffffff:~32'h00180000) & (CRT_BLUR?32'hffffffff:~32'h00060000)),
                 .first_pixel(bleed_enabled ? sample_x==(blur_enabled?XSTART-1-BLEED_LATENCY:XSTART-BLEED_LATENCY) : sample_x==(blur_enabled?XSTART-1:XSTART)),
@@ -405,7 +417,10 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
         crt_short_glow glow(.pclk(clk_pixel),
             .valid(cx >= XSTART-GLOW_LATENCY && cx < XSTOP-GLOW_LATENCY),
             .pixel(pre_glow_rgb), .result(halo_rgb));
-        assign game_rgb_display = glow_enabled ? halo_rgb : pre_glow_rgb;
+        assign game_rgb_display = ({24{display_raw}} & game_rgb_raw) |
+                                  ({24{display_filtered}} & game_rgb_crt) |
+                                  ({24{display_bleed}} & bleed_rgb) |
+                                  ({24{glow_enabled}} & halo_rgb);
     end else begin : no_glow
         assign game_rgb_display = pre_glow_rgb;
     end endgenerate
