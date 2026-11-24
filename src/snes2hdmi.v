@@ -3,7 +3,7 @@
 
 `timescale 1ns / 1ps
 
-module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0, OVERSCAN=0, GLOW=0) (
+module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0, OVERSCAN=0, GLOW=0, CURVATURE=0) (
 	input clk,      // snes clock
 	input resetn,
 
@@ -87,6 +87,10 @@ module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0
     localparam BUF_SIZE = 1 << BUF_WIDTH;
     reg [14:0] mem [0:BUF_SIZE*256-1];
     reg [BUF_WIDTH+8-1:0] mem_portA_addr;
+    wire [8:0] curve_x,curve_y;
+    wire curve_rim;
+    wire curve_enabled;
+
     reg [14:0] mem_portA_wdata;
     reg mem_portA_we;
     wire [BUF_WIDTH+8-1:0] mem_portB_addr;
@@ -99,6 +103,21 @@ module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0
     // - For each frame, we let the SNES run until the first line is rendered, and written to line buffer.
     //   Then we pause the SNES and wait (through pause_snes_for_frame_sync) for HDMI to catch up.
     // - Once HDMI started the frame, start SNES again.
+    // With curvature the largest forward displacement is three native rows.
+    // Prime six completed rows in the existing 32-row ring before allowing
+    // the pixel-domain mailbox to acknowledge the new mode at frame start.
+    wire request_lead=CURVATURE && core_config[16] && core_config[14];
+    reg prepare_curve=0, lead_ready=0;
+    always @(posedge clk)begin
+        if(!resetn)begin prepare_curve<=0;lead_ready<=0;end
+        else begin
+            if(ys[7:0]==0)prepare_curve<=request_lead;
+            if(!sync_done && !pause_snes_for_frame_sync && snes_refresh &&
+               ys[7:0]==(prepare_curve ? 8'd6 : 8'd1))lead_ready<=prepare_curve;
+        end
+    end
+    wire [31:0] ready_config=(request_lead && !lead_ready) ?
+                             (core_config & ~32'h00004000) : core_config;
     reg sync_done = 1'b0;
     reg hdmi_first_line;
     reg pause_sync;     // pause for even number of cycles for PPU sdram access to stay in sync
@@ -109,7 +128,7 @@ module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0
         if (pause_snes_for_frame_sync) pause_sync <= ~pause_sync;
         if (~sync_done) begin
             if (~pause_snes_for_frame_sync) begin
-                if (ys[7:0] == 8'd1 && snes_refresh) begin      // halt SNES after first line is buffered
+                if (ys[7:0] == (prepare_curve ? 8'd6 : 8'd1) && snes_refresh) begin      // halt SNES after first line is buffered
                     pause_snes_for_frame_sync <= 1'b1;
                     pause_sync <= 0;
                 end
@@ -243,7 +262,8 @@ module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0
     // One output-pixel lookahead for scanline without blur: 960-256=704.
     // The 160-pixel side margin primes the unchanged Y/line-buffer phase.
     wire [7:0] xx_one=xx+(xcnt>=11'd704 ? 8'd1 : 8'd0);
-    assign mem_portB_addr = {yy[BUF_WIDTH-1:0], (blur_enabled?xx_three:scan_enabled?xx_one:xx)};
+    assign mem_portB_addr = curve_enabled ? {curve_y[BUF_WIDTH-1:0],curve_x[7:0]} :
+                            {yy[BUF_WIDTH-1:0], (blur_enabled?xx_three:scan_enabled?xx_one:xx)};
     // Audited SNES path captures only ys[7:0]<224 and scales those 224 rows
     // over 720 output rows. This describes that existing sampled raster; it
     // does not add overscan, half-dot or interlaced-field reconstruction.
@@ -304,6 +324,14 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
         end
     end
     // Advance only the game fetch. OSD, crop and HDMI keep physical screen coordinates.
+    generate if(CURVATURE) begin : curve_path
+        crt_curvature map(.pclk(clk_pixel),.cx(cx),.cy(cy),.blur(blur_enabled),.scan(scan_enabled),
+            .bleed(bleed_enabled),.glow(glow_enabled),.source_x(curve_x),.source_y(curve_y),
+            .outside_surface(curve_rim));
+        assign curve_enabled=crt_config_active[16] && crt_config_active[14];
+    end else begin : no_curve
+        assign curve_x=0;assign curve_y=0;assign curve_rim=0;assign curve_enabled=0;
+    end endgenerate
     wire [10:0] sample_x = glow_enabled ? cx + 11'(GLOW_LATENCY) : cx;
 
     wire fetch_start = bleed_enabled ? sample_x == XSTART-1-BLEED_LATENCY : sample_x == XSTART-1;
@@ -369,7 +397,7 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
     wire [23:0] game_rgb_crt;
     generate if(CRT_STAGE1)begin : crt_stage1
         tc_crt_config crt_config(.clk(clk),.pclk(clk_pixel),.resetn(resetn),
-            .requested(core_config),.frame_start(cx==0 && cy==0),
+            .requested(ready_config),.frame_start(cx==0 && cy==0),
             .active_config(crt_config_active),.applied_config(crt_config_applied));
         if(CRT_BLUR || CRT_SCAN)begin : blur_path
             crt_filter #(.ROW_GAINS(GLOW)) crt(.pclk(clk_pixel),.resetn(resetn),
@@ -443,9 +471,9 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
             .odd_row(cy[0]), .game_pixel(crt_config_active[16] && active && cy<FRAMEHEIGHT && !osd_pixel && !load_pixel),
             .game_rgb(game_rgb_display), .gamma_mode(crt_config_active[25:24]),
         .temperature(crt_config_active[27:26]), .mode(crt_config_active[23:22]), .composed_rgb(composed_rgb), .rgb_out(phosphor_rgb));
-        crt_screen_edges #(.LEFT(XSTART), .RIGHT(XSTOP), .HEIGHT(FRAMEHEIGHT)) edges(
+        crt_screen_edges #(.CURVATURE(CURVATURE),.LEFT(XSTART), .RIGHT(XSTOP), .HEIGHT(FRAMEHEIGHT)) edges(
             .pclk(clk_pixel), .resetn(resetn), .game_pixel(crt_config_active[16] && active && cy<FRAMEHEIGHT && !osd_pixel && !load_pixel),
-            .vignette(crt_config_active[28]), .rounded(crt_config_active[29]),
+            .curve_rim(curve_enabled && curve_rim),.vignette(crt_config_active[28]), .rounded(crt_config_active[29]),
             .overscan(crt_config_active[30]), .widths(overscan_active),
             .x(cx), .y(cy), .pixel(phosphor_rgb), .rgb_out(rgb));
     end else begin : no_phosphor
