@@ -210,7 +210,7 @@ set_option -synthesis_tool gowinsynthesis
 set_option -top_module snestang_top
 set_option -verilog_std sysv2017
 set_option -rw_check_on_ram 1
-set_option -place_option 4
+set_option -place_option 3
 set_option -route_option 2
 add_file -type verilog src/rom/tc_spi_stage1_rx.sv
 set_option -use_jtag_as_gpio 1
@@ -226,6 +226,7 @@ add_file -type verilog "src/iosys/tc_osd_layer.sv"
 add_file -type verilog "src/iosys/tc_crt_config.sv"
 add_file -type verilog "src/iosys/tc_crt_bypass.sv"
 add_file -type verilog "src/iosys/crt_filter.sv"
+add_file -type verilog "src/iosys/crt_bloom.sv"
 
 add_file -type sdc "console138k_combined.sdc"
 if {$argc >= 3 && [lindex $argv 2] eq "incremental"} {
