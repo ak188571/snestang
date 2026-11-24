@@ -254,8 +254,15 @@ module snes2hdmi #(parameter LOAD_STATUS=0, CRT_STAGE1=0, CRT_BLUR=0, CRT_SCAN=0
     end else begin : no_overscan_config
         assign overscan_active=0;
     end endgenerate
-    wire blur_enabled=CRT_STAGE1 && CRT_BLUR && crt_config_active[16] && |crt_config_active[18:17];
-    wire scan_enabled=CRT_STAGE1 && CRT_SCAN && crt_config_active[16] && |crt_config_active[20:19];
+    wire row_blur=CRT_STAGE1 && CRT_BLUR && crt_config_active[16] && |crt_config_active[18:17];
+    wire row_scan=CRT_STAGE1 && CRT_SCAN && crt_config_active[16] && |crt_config_active[20:19];
+    // The mailbox changes during horizontal blanking at frame start.
+    // Register the read-address controls before the first game pixel.
+    reg blur_enabled=0,scan_enabled=0;
+    always @(posedge clk_pixel)begin
+        blur_enabled<=row_blur;
+        scan_enabled<=row_scan;
+    end
     // Current SNES scaler: 256/960 source pixels per output pixel. Three
     // output-pixel lookahead advances at most one source column (carry >=192).
     // Keep the exact original address when blur is inactive, including live writes.
@@ -337,8 +344,8 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
             glow_enabled <= row_glow;
             bleed_enabled <= row_bleed;
             display_bleed <= !row_glow && row_bleed;
-            display_filtered <= !row_glow && !row_bleed && (blur_enabled || scan_enabled);
-            display_raw <= !row_glow && !row_bleed && !(blur_enabled || scan_enabled);
+            display_filtered <= !row_glow && !row_bleed && (row_blur || row_scan);
+            display_raw <= !row_glow && !row_bleed && !(row_blur || row_scan);
         end
     end
     // Advance only the game fetch. OSD, crop and HDMI keep physical screen coordinates.
@@ -346,7 +353,9 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
         crt_curvature map(.pclk(clk_pixel),.cx(cx),.cy(cy),.blur(blur_enabled),.scan(scan_enabled),
             .bleed(bleed_enabled),.glow(glow_enabled),.convergence(convergence_enabled),.bloom(bloom_enabled),.persistence(persistence_enabled),.source_x(curve_x),.source_y(curve_y),
             .outside_surface(curve_rim));
-        assign curve_enabled=crt_config_active[16] && crt_config_active[14];
+        reg curve_q=0;
+        always @(posedge clk_pixel)curve_q<=crt_config_active[16] && crt_config_active[14];
+        assign curve_enabled=curve_q;
     end else begin : no_curve
         assign curve_x=0;assign curve_y=0;assign curve_rim=0;assign curve_enabled=0;
     end endgenerate

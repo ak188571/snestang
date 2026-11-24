@@ -21,6 +21,8 @@ module usb_xusb_port #(
  reg[3:0] state=0;
  assign debug_state=state;
  reg[24:0] timer=0;
+ // Three shorter increments share the enable and clear in the port state machine.
+ wire [24:0] next_timer={timer[24:16]+(&timer[15:0]),timer[15:8]+(&timer[7:0]),timer[7:0]+8'd1};
  reg dp_meta=0,dm_meta=0,dp_sync=0,dm_sync=0;
  reg[7:0] disconnect_count=0;
  wire idle=dp_sync && !dm_sync,se0=!dp_sync && !dm_sync;
@@ -40,7 +42,11 @@ module usb_xusb_port #(
  wire [23:0] poll_first_unexpected;
  wire poll_busy,poll_done,poll_fault,poll_report,poll_tx_start,poll_arm;
  wire[3:0] poll_error,poll_count;wire[95:0] poll_bytes;wire[159:0] poll_data;
- reg poll_start=0,poll_due=0,first_poll=1;reg[7:0] poll_frames=0;
+ reg poll_start=0,poll_due=0;
+ // Enumeration fixes the interval before ACTIVE. Reload on an accepted poll;
+ // zero requests the first poll (and intervals 0/1) on the next frame tick.
+ reg [7:0] frames_left=0;
+ wire [7:0] reload_frames=interval==0 ? 8'd0 : interval-8'd1;
  wire grant,sof_start,sof_active,frame_tick,schedule_fault;
  wire[95:0] sof_bytes;
  assign connected=state==ACTIVE;
@@ -78,7 +84,7 @@ module usb_xusb_port #(
   if(!resetn)begin
    state<=WAIT_ATTACH;owner<=0;timer<=0;error<=0;debug_context<=0;debug_first_unexpected<=0;
    dp_meta<=0;dm_meta<=0;dp_sync<=0;dm_sync<=0;disconnect_count<=0;
-   poll_frames<=0;poll_due<=0;first_poll<=1;
+   frames_left<=0;poll_due<=0;
   end else begin
    // Retain the last request/stage when a fault disables enumeration.
    // Bit7=fault or skipped optional probe; bit6=enumeration complete.
@@ -95,21 +101,21 @@ module usb_xusb_port #(
     WAIT_ATTACH:begin timer<=0;if(idle)state<=DEBOUNCE;end
     DEBOUNCE:if(!idle)begin state<=WAIT_ATTACH;timer<=0;end
      else if(int'(timer)==ATTACH_CLOCKS-1)begin state<=BUS_RESET;timer<=0;owner<=1;error<=0;end
-     else timer<=timer+1'b1;
+     else timer<=next_timer;
     BUS_RESET:if(int'(timer)==RESET_CLOCKS-1)begin state<=RECOVERY;timer<=0;end
-     else timer<=timer+1'b1;
+     else timer<=next_timer;
     RECOVERY:if(int'(timer)>=RECOVERY_CLOCKS-1)begin
       if(grant && !tx_busy)begin state<=ENUMERATE;enum_start<=1;timer<=0;end
-     end else timer<=timer+1'b1;
+     end else timer<=next_timer;
     ENUMERATE:if(enum_fault)begin state<=FAILED;error<=enum_error;end
-     else if(enum_ready)begin state<=ACTIVE;poll_frames<=0;first_poll<=1;poll_due<=0;end
+     else if(enum_ready)begin state<=ACTIVE;frames_left<=0;poll_due<=0;end
     ACTIVE:begin
      if(frame_tick)begin
-      if(first_poll || int'(poll_frames)+1>=int'(interval))poll_due<=1;
-      else poll_frames<=poll_frames+1'b1;
+      if(frames_left==0)poll_due<=1;
+      else frames_left<=frames_left-1'b1;
      end
      if(poll_due && grant && !poll_busy && !poll_start)begin
-      poll_start<=1;poll_due<=0;poll_frames<=0;first_poll<=0;
+      poll_start<=1;poll_due<=0;frames_left<=reload_frames;
      end
      if(poll_fault)begin state<=FAILED;error<=8'h50|{4'd0,poll_error};end
     end

@@ -122,7 +122,13 @@ module crt_filter #(parameter ROW_GAINS=0, REGISTER_CONTROLS=0) (
     end else begin : direct_gain
         assign base=full_gain, mid=mid_gain, high=high_gain;
     end
-    wire [4:0] gain = !config_active[21] ? base :
+    wire beam_enabled;
+    if(REGISTER_CONTROLS)begin : beam_control
+        reg beam_q=0;
+        always @(posedge pclk)beam_q<=config_active[21];
+        assign beam_enabled=beam_q;
+    end else assign beam_enabled=config_active[21];
+    wire [4:0] gain = !beam_enabled ? base :
                       beam_class[1] ? high : beam_class[0] ? mid : base;
     wire [23:0] scanned={dim_channel(scan_input[23:16],gain),
                     dim_channel(scan_input[15:8],gain),
