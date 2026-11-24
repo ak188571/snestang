@@ -298,14 +298,14 @@ module crt_short_glow (
     input wire [23:0] pixel,
     output reg [23:0] result
 );
-    reg [6:0] light;
     reg inside_game;
     reg [4:0] h0, h1, h2, h3, h4, lift;
     reg [23:0] c0, c1, c2, c3, center;
+    // c0 isolates the scanline gain from the highlight adder.
+    wire [6:0] light = {2'b0,c0[23:19]} + {1'b0,c0[15:11],1'b0} + {2'b0,c0[7:3]};
     wire [4:0] near_peak = h1 > h3 ? h1 : h3;
     wire [4:0] far_peak = (h0 > h4 ? h0 : h4) >> 1;
     always @(posedge pclk) begin
-        light <= {2'b0,pixel[23:19]} + {1'b0,pixel[15:11],1'b0} + {2'b0,pixel[7:3]};
         inside_game <= valid;
         h0 <= inside_game && light[6:5] == 2'b11 ? light[4:0] : 5'd0;
         h1 <= h0; h2 <= h1; h3 <= h2; h4 <= h3;
