@@ -705,7 +705,7 @@ wire [7:0] load_char;
 `ifdef VERILATOR
 assign rom_display_status=0;
 `endif
-snes2hdmi #(.CRT_REV(3), .BEAM_SPOT(1), .PERSISTENCE(1), .BLOOM(1), .NTSC_COMPOSITE(1), .CONVERGENCE(1), .CURVATURE(1), .GLOW(1), .OVERSCAN(1), .LOAD_STATUS(1),.CRT_STAGE1(1), .CRT_BLUR(1), .CRT_SCAN(1)) s2h(
+snes2hdmi #(.CRT_REV(4), .BEAM_SPOT(1), .PERSISTENCE(1), .BLOOM(1), .NTSC_COMPOSITE(1), .CONVERGENCE(1), .CURVATURE(1), .GLOW(1), .OVERSCAN(1), .LOAD_STATUS(1),.CRT_STAGE1(1), .CRT_BLUR(1), .CRT_SCAN(1)) s2h(
     .clk(mclk), .resetn(resetn), .snes_refresh(refresh),
     .load_status((rom_display_status==1 && header_finished)?5'd0:rom_display_status),
     .load_row(load_row), .load_char(load_char),
@@ -763,7 +763,7 @@ tc_snes_rom_sink rom_sink(
     .header_reset(rom_header_reset),.header_valid(rom_header_valid),.header_data(rom_header_data),
     .bus_owner(rom_bus_owner),.bus_req(rom_mem_req),.bus_we(rom_mem_we),.bus_address(rom_mem_address),.bus_data(rom_mem_data),
     .bus_ack(rom_mem_ack),.bus_read_data(cpu_port0));
-iosys_bl616 #(.CORE_ID(2), .FREQ(21_484_000), .SUPPORT_ROMXFR(1), .CRT_REV(3), .SUPPORT_SPOT(1), .SUPPORT_PERSISTENCE(1), .SUPPORT_BLOOM(1), .SUPPORT_NTSC(1), .SUPPORT_CONVERGENCE(1), .SUPPORT_CURVE(1), .SUPPORT_GLOW(1), .SUPPORT_RESTART(1), .SUPPORT_CRT(1), .SUPPORT_BLUR(1), .SUPPORT_SCAN(1)) iosys (
+iosys_bl616 #(.CORE_ID(2), .FREQ(21_484_000), .SUPPORT_ROMXFR(1), .CRT_REV(4), .SUPPORT_SPOT(1), .SUPPORT_PERSISTENCE(1), .SUPPORT_BLOOM(1), .SUPPORT_NTSC(1), .SUPPORT_CONVERGENCE(1), .SUPPORT_CURVE(1), .SUPPORT_GLOW(1), .SUPPORT_RESTART(1), .SUPPORT_CRT(1), .SUPPORT_BLUR(1), .SUPPORT_SCAN(1)) iosys (
     .clk(mclk), .hclk(hclk), .resetn(resetn),
     .load_row(load_row), .load_char(load_char),
     .osd_window(osd_window), .osd_window_toggle(osd_window_toggle), .osd_visible(osd_visible),

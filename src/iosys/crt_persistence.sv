@@ -1,8 +1,9 @@
 // One decay step per native game raster, independent of HDMI scaling and pauses.
 module crt_persistence #(
-    parameter HEIGHT=240, DISPLAY_BITS=16, BLOOM_DELAY=4
+    parameter HEIGHT=240, DISPLAY_BITS=16, BLOOM_DELAY=4, RGB_PROFILE=0
 )(
     input wire clk, pclk, resetn, requested, write_pixel, frame_start, bloom,
+    input wire write_rgb_profile, read_rgb_profile,
     input wire [15:0] upcoming_addr,
     input wire [DISPLAY_BITS-1:0] read_addr,
     input wire [23:0] native_rgb, base_rgb,
@@ -27,14 +28,26 @@ module crt_persistence #(
             if(address==LAST && started) primed<=1;
         end
     end
+    // Current peak is in steps of 32. The common decay emits peak/2;
+    // RGB emits 3/4, 1/2, 1/4 for red, green and blue respectively.
+    function automatic [7:0] residue(input [2:0] peak,input rgb,input integer channel);
+        reg [7:0] half_light,quarter_light;
+        begin
+            half_light={1'b0,peak,4'b0}; quarter_light={2'b0,peak,3'b0};
+            if(!RGB_PROFILE || !rgb || channel==1) residue=half_light;
+            else if(channel==2) residue=half_light+quarter_light;
+            else residue=quarter_light;
+        end
+    endfunction
     wire [8:0] next_peak, tail;
     for(genvar ch=0;ch<3;ch=ch+1) begin : phosphor
         wire [2:0] old=primed ? old_peak[3*ch +: 3] : 3'd0;
         wire [2:0] fresh=native_rgb[8*ch+5 +: 3];
-        wire [2:0] faded={1'b0,old[2:1]};
+        wire [7:0] emitted=residue(old,write_rgb_profile,ch);
+        wire [2:0] faded=emitted[7:5];
         assign next_peak[3*ch +: 3]=fresh>=faded ? fresh : faded;
         // Stationary pixels keep their precise RGB/NTSC/Bloom values.
-        assign tail[3*ch +: 3]=old>native_rgb[8*ch+4 +: 4] ? old : 3'd0;
+        assign tail[3*ch +: 3]=emitted>native_rgb[8*ch +: 8] ? old : 3'd0;
     end
     // The reader uses the same framebuffer address and write edge as game RGB.
     // On SNES only the display copy wraps at 32 rows; the history is a full field.
@@ -62,7 +75,7 @@ module crt_persistence #(
         tail_q<=ready ? aligned : 9'd0;
     end
     for(genvar c=0;c<3;c=c+1) begin : output_channel
-        wire [7:0] light={1'b0,tail_q[3*c +: 3],4'b0};
+        wire [7:0] light=residue(tail_q[3*c +: 3],read_rgb_profile,c);
         wire [7:0] base=base_q[8*c +: 8];
         always @(posedge pclk) pixel[8*c +: 8]<=light>base ? light : base;
     end

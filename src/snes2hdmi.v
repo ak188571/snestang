@@ -452,10 +452,11 @@ tc_osd_layer osd_layer(.pclk(clk_pixel),.resetn(resetn),.cx(cx),.cy(cy),
     endgenerate
     wire [23:0] spatial_rgb, source_rgb, persistence_rgb;
     generate if(PERSISTENCE) begin : persistence_path
-        crt_persistence #(.HEIGHT(224),.DISPLAY_BITS(BUF_WIDTH+8),.BLOOM_DELAY(1)) decay(
+        crt_persistence #(.RGB_PROFILE(CRT_REV>=4),.HEIGHT(224),.DISPLAY_BITS(BUF_WIDTH+8),.BLOOM_DELAY(1)) decay(
             .clk(clk),.pclk(clk_pixel),.resetn(resetn),.requested(crt_config_applied[16] && crt_config_applied[10]),
             .upcoming_addr({ys[7:0],xs[8:1]}),.write_pixel(mem_portA_we),.native_rgb({mem_portA_wdata[4:0],3'b0,mem_portA_wdata[9:5],3'b0,mem_portA_wdata[14:10],3'b0}),
             .frame_start(cx==0 && cy==0),.read_addr(mem_portB_addr),.bloom(bloom_enabled),
+            .write_rgb_profile(crt_config_applied[4]),.read_rgb_profile(crt_config_active[4]),
             .base_rgb(spatial_rgb),.pixel(persistence_rgb));
         assign source_rgb=persistence_enabled ? persistence_rgb : spatial_rgb;
     end else begin
